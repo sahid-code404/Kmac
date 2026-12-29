@@ -153,7 +153,7 @@ jobs:
                 aurorae breeze breeze-icons kauth kcmutils kcolorscheme kconfig kconfigwidgets \
                 kcoreaddons kcrash kdbusaddons kdeclarative kglobalaccel kglobalacceld kguiaddons \
                 ki18n kiconthemes kidletime kio kirigami knewstuff knighttime knotifications \
-                kpackage kpipewire kscreenlocker kservice ksvg kwayland kwidgetsaddons \
+                kpackage kpipewire krunner kscreenlocker kservice ksvg kwayland kwidgetsaddons \
                 kwindowsystem kxmlgui layer-shell-qt lcms2 libcanberra libcap libdisplay-info \
                 libdrm libei libepoxy libevdev libinput libpipewire libplasma \
                 libqaccessibilityclient-qt6 libx11 libxcb libxcvt libxi libxkbcommon \
@@ -188,7 +188,7 @@ jobs:
                 plasma-workspace qt6-base qt6-declarative sdl3"
               ;;
             plasma-desktop)
-              REPO_DEPS="wayland-protocols plasma-wayland-protocols intltool baloo kaccounts-integration \
+              REPO_DEPS="wayland-protocols plasma-wayland-protocols intltool attica baloo kaccounts-integration \
                 kactivitymanagerd kauth kbookmarks kcmutils kcodecs kcolorscheme kcompletion \
                 kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons kdeclarative kded kdoctools \
                 kglobalaccel kguiaddons ki18n kiconthemes kidletime kio kirigami kirigami-addons \
@@ -203,7 +203,7 @@ jobs:
               ;;
             plasma-systemmonitor)
               REPO_DEPS="kconfig kcoreaddons kcrash kdbusaddons kglobalaccel ki18n kio kirigami \
-                kirigami-addons kitemmodels kitemviews knewstuff knotifications kquickcharts \
+                kirigami-addons kitemmodels kitemviews knewstuff knotifications kpackage kquickcharts \
                 kservice ksvg ksystemstats kwindowsystem libksysguard plasma-activities \
                 qt6-base qt6-declarative qt6-svg"
               ;;
