@@ -1,0 +1,58 @@
+# Kmac KDE fork workspace configuration for kde-builder
+# Builds only the selected repositories against system-installed KF6/Plasma dependencies
+# into a local prefix (/home/shaque/Projects/Kmac/usr).
+# Reference: https://kde-builder.kde.org/en/configuration/conf-options-table.html
+
+config-version: 2
+global:
+  # Tracks latest stable KF6/Qt6 release branches (Plasma/6.8, Gear release/26.12).
+  branch-group: stable-kf6
+
+  # Build only the projects listed below against system-installed dependencies.
+  include-dependencies: false
+
+  # Keep all sources, builds, installed prefix, logs, and state inside this workspace.
+  source-dir: /home/shaque/Projects/Kmac/src
+  build-dir: /home/shaque/Projects/Kmac/build
+  install-dir: /home/shaque/Projects/Kmac/usr
+  log-dir: /home/shaque/Projects/Kmac/log
+  persistent-data-file: /home/shaque/Projects/Kmac/.kde-builder-data.json
+
+  directory-layout: flat
+  cmake-generator: Ninja
+  cmake-options: >-
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache
+    -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+    -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold
+    -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold
+    -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold
+
+  num-cores: 6
+  num-cores-low-mem: 4
+
+  # Stay strictly inside the local prefix without writing to system login session dirs.
+  install-login-session: false
+  hold-performance-profile: true
+  stop-on-failure: true
+
+  # LSP / clangd support.
+  compile-commands-export: true
+  compile-commands-linking: true
+
+  # Managed via pacman (extra/kde-builder).
+  check-self-updates: false
+
+# Ordered from base libraries up to desktop shell and apps.
+project kdecoration: {}
+project breeze:
+  cmake-options: -DBUILD_QT5=OFF
+project kwin: {}
+project plasma-workspace:
+  # Install KAuth polkit policy under the local prefix instead of /usr/share/polkit-1/actions/.
+  cmake-options: -DINSTALL_BROKEN_KAUTH_POLICY_FILES=ON
+project plasma-desktop: {}
+project systemsettings: {}
+project plasma-systemmonitor: {}
+project dolphin: {}
+project konsole: {}

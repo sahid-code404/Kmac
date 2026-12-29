@@ -1,0 +1,307 @@
+name: Build Kmac
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repository to build ('all' builds all 9 in dependency order)"
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - kdecoration
+          - breeze
+          - kwin
+          - plasma-workspace
+          - systemsettings
+          - plasma-desktop
+          - plasma-systemmonitor
+          - dolphin
+          - konsole
+
+concurrency:
+  group: kmac-build-${{ github.ref }}-${{ inputs.repo || 'all' }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_DIR: /workspace/.ccache
+  CCACHE_MAXSIZE: 2G
+  INSTALL_PREFIX: /workspace/usr
+
+jobs:
+  build-kdecoration:
+    name: Build kdecoration
+    if: >-
+      github.event_name == 'push' ||
+      inputs.repo == 'all' ||
+      inputs.repo == 'kdecoration' ||
+      inputs.repo == 'breeze' ||
+      inputs.repo == 'kwin'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Prepare workspace and install dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p /workspace/build /workspace/usr /workspace/.ccache
+          pacman -Syu --noconfirm --needed \
+            git cmake ninja ccache mold zstd tar pkgconf \
+            extra-cmake-modules ki18n qt6-base
+          git config --global --add safe.directory '*'
+
+      - name: Checkout kmac-kdecoration
+        uses: actions/checkout@v4
+        with:
+          repository: sahid-code404/kmac-kdecoration
+          ref: kmac
+          path: src/kdecoration
+          fetch-depth: 1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /workspace/.ccache
+          key: ccache-kdecoration-${{ github.sha }}
+          restore-keys: |
+            ccache-kdecoration-
+
+      - name: Configure, build, and install kdecoration
+        run: |
+          set -euo pipefail
+          MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+          if [ "${MEM_KB}" -lt 12000000 ]; then
+            JOBS=2
+          else
+            JOBS=4
+          fi
+          echo "Detected ${MEM_KB} kB RAM; using -j${JOBS}"
+          ccache --zero-stats
+          cmake -B /workspace/build/kdecoration -S "${GITHUB_WORKSPACE}/src/kdecoration" -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_CXX_FLAGS:STRING=-pipe \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}"
+          cmake --build /workspace/build/kdecoration --parallel "${JOBS}"
+          cmake --install /workspace/build/kdecoration
+          ccache --show-stats
+
+      - name: Upload kdecoration prefix for downstream jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: kdecoration-prefix
+          path: /workspace/usr
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Package kdecoration install artifact
+        run: |
+          set -euo pipefail
+          tar --zstd -cf /workspace/kmac-kdecoration-usr.tar.zst -C /workspace usr
+
+      - name: Upload kdecoration .tar.zst artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kmac-kdecoration-usr
+          path: /workspace/kmac-kdecoration-usr.tar.zst
+          retention-days: 3
+          if-no-files-found: error
+
+  build-repos:
+    name: Build ${{ matrix.repo }}
+    needs: build-kdecoration
+    if: >-
+      !cancelled() &&
+      (needs.build-kdecoration.result == 'success' || needs.build-kdecoration.result == 'skipped') &&
+      inputs.repo != 'kdecoration'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: >-
+          ${{
+            (github.event_name == 'push' || inputs.repo == 'all')
+              && fromJSON('["breeze","kwin","plasma-workspace","systemsettings","plasma-desktop","plasma-systemmonitor","dolphin","konsole"]')
+              || fromJSON(format('["{0}"]', inputs.repo))
+          }}
+    steps:
+      - name: Prepare workspace and install dependencies
+        env:
+          REPO: ${{ matrix.repo }}
+        run: |
+          set -euo pipefail
+          mkdir -p /workspace/build /workspace/usr /workspace/.ccache
+          BASE_DEPS="git cmake ninja ccache mold zstd tar pkgconf extra-cmake-modules"
+          case "${REPO}" in
+            breeze)
+              REPO_DEPS="frameworkintegration kcmutils kcolorscheme kconfig kcoreaddons kguiaddons ki18n kiconthemes kwindowsystem qt6-base qt6-declarative qt6-svg"
+              ;;
+            kwin)
+              REPO_DEPS="wayland-protocols plasma-wayland-protocols vulkan-headers hwdata python \
+                aurorae breeze breeze-icons kauth kcmutils kcolorscheme kconfig kconfigwidgets \
+                kcoreaddons kcrash kdbusaddons kdeclarative kglobalaccel kglobalacceld kguiaddons \
+                ki18n kiconthemes kidletime kio kirigami knewstuff knighttime knotifications \
+                kpackage kpipewire kscreenlocker kservice ksvg kwayland kwidgetsaddons \
+                kwindowsystem kxmlgui layer-shell-qt lcms2 libcanberra libcap libdisplay-info \
+                libdrm libei libepoxy libevdev libinput libpipewire libplasma \
+                libqaccessibilityclient-qt6 libx11 libxcb libxcvt libxi libxkbcommon \
+                libxkbcommon-x11 mesa plasma-activities qt6-5compat qt6-base qt6-declarative \
+                qt6-multimedia qt6-multimedia-ffmpeg qt6-sensors qt6-svg qt6-tools qt6-wayland \
+                xcb-util-cursor xcb-util-keysyms xcb-util-wm xorg-xwayland"
+              ;;
+            plasma-workspace)
+              REPO_DEPS="wayland-protocols plasma-wayland-protocols accountsservice appstream-qt dbus \
+                fontconfig freetype2 icu kactivitymanagerd karchive kauth kbookmarks kcmutils \
+                kcolorscheme kcompletion kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons \
+                kdeclarative kded kdoctools kglobalaccel kguiaddons kholidays ki18n kiconthemes \
+                kidletime kio kio-extras kio-fuse kirigami kirigami-addons kitemmodels kitemviews \
+                kjobwidgets knewstuff knighttime knotifications knotifyconfig kpackage kparts \
+                kpipewire kquickcharts krunner kscreenlocker kservice kstatusnotifieritem ksvg \
+                ktexteditor ktextwidgets kunitconversion kuserfeedback kwallet kwayland \
+                kwidgetsaddons kwindowsystem kxmlgui kwin breeze layer-shell-qt libcanberra \
+                libice libkexiv2 libkscreen libksysguard libplasma libqaccessibilityclient-qt6 \
+                libqalculate libsm libssh libx11 libxau libxcb libxcrypt libxcursor libxfixes \
+                libxft libxi libxkbcommon libxtst milou networkmanager-qt ocean-sound-theme \
+                packagekit-qt6 plasma-activities plasma-activities-stats plasma5support \
+                polkit-qt6 prison qcoro qt6-5compat qt6-base qt6-declarative qt6-location \
+                qt6-multimedia qt6-multimedia-ffmpeg qt6-positioning qt6-shadertools qt6-svg \
+                qt6-tools qt6-virtualkeyboard qt6-wayland union xcb-util xcb-util-image \
+                xorg-xmessage xorg-xrdb xorg-xsetroot xorg-xwayland"
+              ;;
+            systemsettings)
+              REPO_DEPS="kauth kcmutils kcolorscheme kconfig kconfigwidgets kcoreaddons kcrash \
+                kdbusaddons kdoctools kguiaddons ki18n kiconthemes kio kirigami kitemmodels \
+                kitemviews kjobwidgets knewstuff knotifications kpackage krunner kservice ksvg \
+                kwidgetsaddons kwindowsystem kxmlgui libevdev libplasma plasma-activities \
+                plasma-workspace qt6-base qt6-declarative sdl3"
+              ;;
+            plasma-desktop)
+              REPO_DEPS="wayland-protocols plasma-wayland-protocols intltool baloo kaccounts-integration \
+                kactivitymanagerd kauth kbookmarks kcmutils kcodecs kcolorscheme kcompletion \
+                kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons kdeclarative kded kdoctools \
+                kglobalaccel kguiaddons ki18n kiconthemes kidletime kio kirigami kirigami-addons \
+                kitemmodels kitemviews kjobwidgets knewstuff knotifications knotifyconfig kpackage \
+                kparts krunner kservice kstatusnotifieritem ksvg kunitconversion kuserfeedback \
+                kwidgetsaddons kwindowsystem kxmlgui libaccounts-qt libcanberra libibus \
+                libksysguard libplasma libx11 libxcb libxcursor libxi libxkbcommon libxkbfile \
+                noto-fonts-emoji packagekit-qt6 plasma-activities plasma-activities-stats \
+                plasma-workspace plasma5support polkit-qt6 qqc2-desktop-style qt6-5compat \
+                qt6-base qt6-declarative qt6-svg qt6-wayland scim sdl2-compat sdl3 solid sonnet \
+                xcb-util-keysyms xdg-user-dirs xf86-input-libinput xorg-server-devel"
+              ;;
+            plasma-systemmonitor)
+              REPO_DEPS="kconfig kcoreaddons kcrash kdbusaddons kglobalaccel ki18n kio kirigami \
+                kirigami-addons kitemmodels kitemviews knewstuff knotifications kquickcharts \
+                kservice ksvg ksystemstats kwindowsystem libksysguard plasma-activities \
+                qt6-base qt6-declarative qt6-svg"
+              ;;
+            dolphin)
+              REPO_DEPS="baloo baloo-widgets kbookmarks kcmutils kcodecs kcolorscheme kcompletion \
+                kconfig kconfigwidgets kcoreaddons kcrash kdbusaddons kdoctools kfilemetadata \
+                kguiaddons ki18n kiconthemes kio kio-extras kio-fuse kirigami kitemviews \
+                kjobwidgets knewstuff knotifications kparts kservice ktextwidgets kuserfeedback \
+                kwidgetsaddons kwindowsystem kxmlgui packagekit-qt6 plasma-activities qt6-base \
+                qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg solid"
+              ;;
+            konsole)
+              REPO_DEPS="icu kbookmarks kcolorscheme kconfig kconfigwidgets kcoreaddons kcrash \
+                kdbusaddons kdoctools kglobalaccel kguiaddons ki18n kiconthemes kio knewstuff \
+                knotifications knotifyconfig kparts kpty kservice ktextwidgets kwidgetsaddons \
+                kwindowsystem kxmlgui qcoro qt6-5compat qt6-base qt6-declarative \
+                qt6-multimedia qt6-multimedia-ffmpeg"
+              ;;
+            *)
+              echo "ERROR: unknown repo '${REPO}'" >&2
+              exit 1
+              ;;
+          esac
+          pacman -Syu --noconfirm --needed ${BASE_DEPS} ${REPO_DEPS}
+          git config --global --add safe.directory '*'
+
+      - name: Download kdecoration prefix artifact
+        if: needs.build-kdecoration.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: kdecoration-prefix
+          path: /workspace/usr
+
+      - name: Checkout kmac-${{ matrix.repo }}
+        uses: actions/checkout@v4
+        with:
+          repository: sahid-code404/kmac-${{ matrix.repo }}
+          ref: kmac
+          path: src/${{ matrix.repo }}
+          fetch-depth: 1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /workspace/.ccache
+          key: ccache-${{ matrix.repo }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.repo }}-
+
+      - name: Configure, build, and install ${{ matrix.repo }}
+        env:
+          REPO: ${{ matrix.repo }}
+          CMAKE_PREFIX_PATH: /workspace/usr
+          LD_LIBRARY_PATH: /workspace/usr/lib
+        run: |
+          set -euo pipefail
+          MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+          if [ "${MEM_KB}" -lt 12000000 ]; then
+            JOBS=2
+          else
+            JOBS=4
+          fi
+          echo "Detected ${MEM_KB} kB RAM; using -j${JOBS}"
+          EXTRA_CMAKE_FLAGS=()
+          case "${REPO}" in
+            breeze)
+              EXTRA_CMAKE_FLAGS+=(-DBUILD_QT5=OFF)
+              ;;
+            plasma-workspace)
+              EXTRA_CMAKE_FLAGS+=(-DINSTALL_BROKEN_KAUTH_POLICY_FILES=ON)
+              ;;
+          esac
+          ccache --zero-stats
+          cmake -B "/workspace/build/${REPO}" -S "${GITHUB_WORKSPACE}/src/${REPO}" -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold \
+            -DCMAKE_CXX_FLAGS:STRING=-pipe \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
+            "${EXTRA_CMAKE_FLAGS[@]}"
+          cmake --build "/workspace/build/${REPO}" --parallel "${JOBS}"
+          cmake --install "/workspace/build/${REPO}"
+          ccache --show-stats
+
+      - name: Package ${{ matrix.repo }} install artifact
+        env:
+          REPO: ${{ matrix.repo }}
+        run: |
+          set -euo pipefail
+          tar --zstd -cf "/workspace/kmac-${REPO}-usr.tar.zst" -C /workspace usr
+
+      - name: Upload ${{ matrix.repo }} .tar.zst artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kmac-${{ matrix.repo }}-usr
+          path: /workspace/kmac-${{ matrix.repo }}-usr.tar.zst
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,28 @@
+# Cloned KDE repositories (managed as separate triangular forks)
+src/
+
+# Build outputs, installed prefix, logs, and kde-builder state
+build/
+usr/
+log/
+.kde-builder-data.json
+.cache/
+*.log
+
+# Local environment and secret files
+.env
+.env.*
+*.pem
+*.key
+*.secret
+secrets.*
+id_rsa*
+id_ed25519*
+prefix.sh
+*.local
+
+# Editor / OS noise
+*.swp
+*.swo
+*~
+.DS_Store
