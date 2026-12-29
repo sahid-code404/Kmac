@@ -44,6 +44,15 @@ kde-builder --no-metadata --no-src kwin
 kde-builder --no-metadata --no-src --clean-build kwin
 ```
 
+## Deploying an Isolated Login Session (`/opt/kmac`)
+
+Keep your primary GNOME user untouched by deploying `./usr` into `/opt/kmac` and running Kmac under a separate `kmac` test user:
+
+```bash
+sudo ./scripts/deploy-session.sh
+sudo passwd kmac   # one-time, to unlock GDM login for 'kmac'
+```
+
 ## Nested-Window & App Testing
 
 Run KWin in a nested Wayland window against the local prefix:

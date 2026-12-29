@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    paths:
+      - .github/workflows/build.yml
+      - kde-builder.yaml
   workflow_dispatch:
     inputs:
       repo:
@@ -30,6 +33,8 @@ concurrency:
 env:
   CCACHE_DIR: /workspace/.ccache
   CCACHE_MAXSIZE: 2G
+  CCACHE_COMPRESS: "1"
+  CCACHE_COMPRESSLEVEL: "6"
   INSTALL_PREFIX: /workspace/usr
 
 jobs:
@@ -56,7 +61,7 @@ jobs:
           git config --global --add safe.directory '*'
 
       - name: Checkout kmac-kdecoration
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: sahid-code404/kmac-kdecoration
           ref: kmac
@@ -64,7 +69,7 @@ jobs:
           fetch-depth: 1
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /workspace/.ccache
           key: ccache-kdecoration-${{ github.sha }}
@@ -75,12 +80,14 @@ jobs:
         run: |
           set -euo pipefail
           MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+          NPROC="$(nproc)"
           if [ "${MEM_KB}" -lt 12000000 ]; then
-            JOBS=2
+            RAM_CAP=2
           else
-            JOBS=4
+            RAM_CAP=4
           fi
-          echo "Detected ${MEM_KB} kB RAM; using -j${JOBS}"
+          JOBS=$(( NPROC < RAM_CAP ? NPROC : RAM_CAP ))
+          echo "Detected ${MEM_KB} kB RAM and ${NPROC} vCPUs; using -j${JOBS}"
           ccache --zero-stats
           cmake -B /workspace/build/kdecoration -S "${GITHUB_WORKSPACE}/src/kdecoration" -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -94,9 +101,11 @@ jobs:
           cmake --build /workspace/build/kdecoration --parallel "${JOBS}"
           cmake --install /workspace/build/kdecoration
           ccache --show-stats
+          LIB="$(find "${INSTALL_PREFIX}/lib" -name 'libkdecorations3.so.*' | head -n 1)"
+          readelf -p .comment "${LIB}" | grep -i mold
 
       - name: Upload kdecoration prefix for downstream jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kdecoration-prefix
           path: /workspace/usr
@@ -109,7 +118,7 @@ jobs:
           tar --zstd -cf /workspace/kmac-kdecoration-usr.tar.zst -C /workspace usr
 
       - name: Upload kdecoration .tar.zst artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kmac-kdecoration-usr
           path: /workspace/kmac-kdecoration-usr.tar.zst
@@ -232,13 +241,13 @@ jobs:
 
       - name: Download kdecoration prefix artifact
         if: needs.build-kdecoration.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: kdecoration-prefix
           path: /workspace/usr
 
       - name: Checkout kmac-${{ matrix.repo }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: sahid-code404/kmac-${{ matrix.repo }}
           ref: kmac
@@ -246,7 +255,7 @@ jobs:
           fetch-depth: 1
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /workspace/.ccache
           key: ccache-${{ matrix.repo }}-${{ github.sha }}
@@ -261,12 +270,14 @@ jobs:
         run: |
           set -euo pipefail
           MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+          NPROC="$(nproc)"
           if [ "${MEM_KB}" -lt 12000000 ]; then
-            JOBS=2
+            RAM_CAP=2
           else
-            JOBS=4
+            RAM_CAP=4
           fi
-          echo "Detected ${MEM_KB} kB RAM; using -j${JOBS}"
+          JOBS=$(( NPROC < RAM_CAP ? NPROC : RAM_CAP ))
+          echo "Detected ${MEM_KB} kB RAM and ${NPROC} vCPUs; using -j${JOBS}"
           EXTRA_CMAKE_FLAGS=()
           case "${REPO}" in
             breeze)
@@ -290,6 +301,10 @@ jobs:
           cmake --build "/workspace/build/${REPO}" --parallel "${JOBS}"
           cmake --install "/workspace/build/${REPO}"
           ccache --show-stats
+          SAMPLE_BIN="$(find "${INSTALL_PREFIX}" -type f -executable \( -path '*/bin/*' -o -name '*.so*' \) | head -n 1)"
+          if [ -n "${SAMPLE_BIN}" ]; then
+            readelf -p .comment "${SAMPLE_BIN}" | grep -i mold || true
+          fi
 
       - name: Package ${{ matrix.repo }} install artifact
         env:
@@ -299,7 +314,7 @@ jobs:
           tar --zstd -cf "/workspace/kmac-${REPO}-usr.tar.zst" -C /workspace usr
 
       - name: Upload ${{ matrix.repo }} .tar.zst artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kmac-${{ matrix.repo }}-usr
           path: /workspace/kmac-${{ matrix.repo }}-usr.tar.zst

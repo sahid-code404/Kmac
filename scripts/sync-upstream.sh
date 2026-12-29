@@ -3,6 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/src"
+BACKUP=0
+
+if [[ "${1:-}" == "--backup" ]]; then
+  BACKUP=1
+elif [[ -n "${1:-}" ]]; then
+  echo "Usage: $0 [--backup]" >&2
+  exit 1
+fi
 
 REPOS=(
   "kdecoration:Plasma/6.8"
@@ -44,6 +52,9 @@ for entry in "${REPOS[@]}"; do
   fi
 done
 
+TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
+CHANGED_REPOS=()
+
 echo "All repositories are clean and on branch 'kmac'. Syncing with upstream..."
 printf "\n%-22s %-14s %-12s %-12s %s\n" "REPO" "BASE" "BEFORE" "AFTER" "STATUS"
 for entry in "${REPOS[@]}"; do
@@ -53,6 +64,11 @@ for entry in "${REPOS[@]}"; do
 
   before="$(git -C "${dir}" rev-parse --short HEAD)"
   git -C "${dir}" fetch upstream "${base}" --quiet
+
+  # Optional local backup tag before rebasing (never pushed automatically).
+  if [[ "${BACKUP}" -eq 1 ]]; then
+    git -C "${dir}" tag "kmac-backup-${TIMESTAMP}" HEAD
+  fi
 
   # Keep local base branch fast-forwarded if it exists (not checked out).
   if git -C "${dir}" show-ref --verify --quiet "refs/heads/${base}"; then
@@ -69,6 +85,7 @@ for entry in "${REPOS[@]}"; do
       status="up-to-date"
     else
       status="rebased"
+      CHANGED_REPOS+=("${repo}")
     fi
     printf "%-22s %-14s %-12s %-12s %s\n" "${repo}" "${base}" "${before}" "${after}" "${status}"
   else
@@ -78,5 +95,15 @@ for entry in "${REPOS[@]}"; do
 done
 
 echo ""
-echo "Done. Review changes, rebuild with 'kde-builder --no-metadata --no-src --all-config-projects',"
-echo "and push updated 'kmac' branches with 'git -C src/<repo> push --force-with-lease'."
+if [[ "${#CHANGED_REPOS[@]}" -eq 0 ]]; then
+  echo "All repositories are already up to date. No rebuild needed."
+else
+  echo "Rebuild changed repositories with:"
+  echo "  kde-builder --no-metadata --no-src ${CHANGED_REPOS[*]}"
+  echo "Then redeploy the isolated session with:"
+  echo "  sudo ./scripts/deploy-session.sh"
+  echo "And push updated 'kmac' branches with:"
+  for repo in "${CHANGED_REPOS[@]}"; do
+    echo "  git -C src/${repo} push --force-with-lease"
+  done
+fi
